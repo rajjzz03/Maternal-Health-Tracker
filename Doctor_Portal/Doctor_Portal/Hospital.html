@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Hospital Admin - Maternal Monitoring</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://meet.jit.si/external_api.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        :root { --primary: #1e3a8a; --danger: #ef4444; --success: #10b981; --warning: #fbbf24; }
+        body { font-family: 'Segoe UI', sans-serif; background: #f3f4f6; display: flex; height: 100vh; margin: 0; overflow: hidden; }
+        
+        .sidebar { width: 300px; background: var(--primary); color: white; padding: 20px; display: flex; flex-direction: column; height: 100vh; }
+        .sidebar-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.2); padding-bottom: 10px; }
+        #patient-container { flex: 1; overflow-y: auto; padding-right: 5px; margin-top: 15px; }
+        .patient-item { padding: 15px; margin-bottom: 10px; background: rgba(255,255,255,0.1); border-radius: 10px; cursor: pointer; transition: 0.3s; position: relative; }
+        .patient-item.selected { background: white; color: var(--primary); font-weight: bold; }
+        .alert-dot { position: absolute; top: 10px; right: 10px; width: 12px; height: 12px; background: var(--danger); border-radius: 50%; animation: pulse 1s infinite; border: 2px solid white; }
+        @keyframes pulse { 0% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.3); opacity: 0.7; } 100% { transform: scale(1); opacity: 1; } }
+
+        .bell-container { position: relative; cursor: pointer; }
+        .red-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; background: var(--danger); border-radius: 50%; border: 2px solid white; display: none; }
+        #noti-dropdown { position: absolute; top: 35px; right: 0; width: 280px; background: white; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); display: none; z-index: 10002; color: #333; overflow: hidden; }
+        .noti-item { padding: 12px; border-bottom: 1px solid #eee; font-size: 12px; cursor: pointer; }
+        .noti-item:hover { background: #f8fafc; }
+
+        #global-alert-bar {
+            position: fixed; top: 15px; left: 15px; width: 300px; 
+            z-index: 10001; display: none; background: white;
+            border-left: 6px solid var(--danger); border-radius: 10px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.15); padding: 12px;
+            animation: slideIn 0.4s ease-out;
+        }
+        @keyframes slideIn { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+
+        .main { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; }
+        .dashboard-grid { display: grid; grid-template-columns: 1.8fr 1fr 1fr; gap: 15px; align-items: start; }
+        .card { background: white; padding: 18px; border-radius: 15px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 15px; }
+        .btn-call { background: var(--success); color: white; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; }
+        #video-overlay { position: fixed; bottom: 20px; right: 20px; width: 480px; height: 380px; background: black; border-radius: 15px; overflow: hidden; display: none; z-index: 9999; border: 2px solid var(--primary); }
+        input { width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+
+<div id="global-alert-bar">
+    <div style="display: flex; align-items: flex-start; gap: 12px;">
+        <div style="background: #fee2e2; padding: 8px; border-radius: 50%;"><i id="alert-icon" class="fas fa-exclamation-circle" style="color: var(--danger);"></i></div>
+        <div style="flex: 1;">
+            <h4 id="alert-title" style="margin: 0; color: #991b1b; font-size: 14px;">Alert</h4>
+            <p id="alert-msg" style="margin: 4px 0; font-size: 12px; color: #4b5563;">Message</p>
+            <button id="view-btn" onclick="handleGlobalAlertClick()" style="background: var(--primary); color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 11px; font-weight: bold; margin-top: 5px;">VIEW PATIENT</button>
+        </div>
+        <i class="fas fa-times" onclick="closeAlertBar()" style="cursor: pointer; color: #9ca3af; font-size: 14px;"></i>
+    </div>
+</div>
+
+<audio id="siren" src="https://www.soundjay.com/buttons/sounds/beep-07.mp3" preload="auto" loop></audio>
+
+<div class="sidebar">
+    <div class="sidebar-header">
+        <h2><i class="fas fa-hospital-user"></i> Patients</h2>
+        <div class="bell-container" onclick="toggleNotiDropdown()">
+            <i class="fas fa-bell"></i>
+            <div id="bell-dot" class="red-dot"></div>
+            <div id="noti-dropdown">
+                <div style="padding: 10px; font-weight: bold; background: #f1f5f9; font-size: 12px;">Notifications</div>
+                <div id="noti-list-content" style="max-height: 250px; overflow-y: auto;"></div>
+            </div>
+        </div>
+    </div>
+    <div id="patient-container"></div>
+</div>
+
+<div class="main">
+    <div id="call-notification" class="card" style="display:none; background: #fffbeb; border: 1px solid var(--warning); margin-bottom: 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h3 style="margin:0; font-size: 16px;"><i class="fas fa-video"></i> Call Request: <span id="caller-name">--</span></h3>
+            <button class="btn-call" onclick="attendCall()">JOIN CALL</button>
+        </div>
+    </div>
+
+    <div class="dashboard-grid">
+        <div class="card">
+            <h3><i class="fas fa-pulse"></i> Vitals: <span id="current-patient-title" style="color: var(--primary);">Select Patient</span></h3>
+            <div style="height: 260px;"><canvas id="hrChart"></canvas></div>
+            <hr style="margin: 20px 0; border: 0.5px solid #eee;">
+            <div style="height: 260px;"><canvas id="spo2Chart"></canvas></div>
+            <hr style="margin: 20px 0; border: 0.5px solid #eee;">
+<div style="height: 260px;"><canvas id="tempChart"></canvas></div>
+        </div>
+        
+        <div class="card">
+            <h3><i class="fas fa-info-circle"></i> Vitals Info</h3>
+            <div id="details-box" style="background: #f8fafc; padding: 15px; border-radius: 12px; line-height: 2;">
+                <p>Name: <b id="display-name">--</b></p>
+                <p>ID: <b id="display-id">--</b></p>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px;">
+                    <p>❤️ HR: <b id="live-hr" style="color: var(--danger);">--</b></p>
+                    <p>🩺 SpO2: <b id="live-spo2" style="color: var(--success);">--</b></p>
+                    <p>🌡️ Temp: <b id="live-temp">--</b>°C</p>
+                    <p>🩸 BP: <b id="live-bp">120/80</b></p>
+                    <p>🏃 Steps: <b id="live-steps">0</b></p>
+                    <p>🧠 Stress: <b id="live-stress">Normal</b></p>
+                </div>
+                <p>Status: <b id="live-status">--</b></p>
+                <hr>
+                <h4 style="color: var(--danger); font-size: 14px;"><i class="fas fa-map-marker-alt"></i> EMERGENCY LOCATION</h4>
+                <div style="background: #fee2e2; padding: 10px; border-radius: 8px;">
+                    <p id="live-coords" style="font-size: 12px;">No Active Emergency</p>
+                    <a id="maps-link" href="#" target="_blank" style="display: none; color: #1e3a8a; font-weight: bold; font-size: 11px;">OPEN GOOGLE MAPS</a>
+                </div>
+            </div>
+            <button onclick="openVideoCall()" style="width: 100%; padding: 12px; background: var(--primary); color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; margin-top: 15px;">START MANUAL CALL</button>
+        </div>
+
+        <div class="card">
+            <h3 style="font-size: 16px;"><i class="fas fa-calendar-plus"></i> Set Appointment</h3>
+            <label style="font-size: 11px; color: #666;">Doctor Name</label>
+            <input type="text" id="appt-doctor" placeholder="Dr. Name">
+            <label style="font-size: 11px; color: #666;">Date</label>
+            <input type="date" id="appt-date">
+            <label style="font-size: 11px; color: #666;">Time</label>
+            <input type="time" id="appt-time">
+            <button onclick="setAppointment()" style="width: 100%; margin-top: 10px; background: var(--success); color: white; border: none; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;">CONFIRM</button>
+        </div>
+    </div>
+</div>
+
+<div id="video-overlay">
+    <div style="background: var(--primary); color: white; padding: 10px; display: flex; justify-content: space-between;">
+        <span>Live Meeting</span>
+        <i class="fas fa-times" onclick="closeVideoCall()" style="cursor:pointer;"></i>
+    </div>
+    <div id="jitsi-container" style="height: 330px;"></div>
+</div>
+
+<script>
+    const IP = "192.168.1.12"; // Update this with your server IP
+    let selectedPatientId = null, currentAlertPatientId = null, hrChart, spo2Chart, jitsiAPI = null;
+
+    function initCharts() {
+        const options = { responsive: true, maintainAspectRatio: false, animation: false, scales: { x: { display: false } }, elements: { line: { tension: 0.4 }, point: { radius: 0 } } };
+        hrChart = new Chart(document.getElementById('hrChart'), { type: 'line', data: { labels: [], datasets: [{ label: 'Heart Rate', data: [], borderColor: 'red', fill: true, backgroundColor: 'rgba(255,0,0,0.05)', borderWidth: 2 }] }, options: options });
+        spo2Chart = new Chart(document.getElementById('spo2Chart'), { type: 'line', data: { labels: [], datasets: [{ label: 'SpO2 (%)', data: [], borderColor: 'green', fill: true, backgroundColor: 'rgba(0,255,0,0.05)', borderWidth: 2 }] }, options: options });
+        // 🌡️ TEMPERATURE CHART INIT
+tempChart = new Chart(document.getElementById('tempChart'), { 
+    type: 'line', 
+    data: { 
+        labels: [], 
+        datasets: [{ 
+            label: 'Temp (°C)', 
+            data: [], 
+            borderColor: 'orange', 
+            // 🔥 MUKHYA MAATRAM: 'origin' potta dhaan kizhala irundhu mela fill aagum
+            fill: 'origin', 
+            backgroundColor: 'rgba(255,165,0,0.1)', 
+            borderWidth: 2 
+        }] 
+    }, 
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: { 
+            x: { display: false },
+            y: { 
+                min: 30,  
+                max: 45,
+                // 🔥 Indha line kanippa irukka num:
+                beginAtZero: false, 
+                reverse: false, 
+                ticks: { stepSize: 5 } 
+            } 
+        },
+        elements: { 
+            line: { tension: 0.4 }, 
+            point: { radius: 0 } 
+        } 
+    }
+    });
+       
+    }
+
+    async function fetchBackendNotifications() {
+        try {
+            const res = await fetch(`http://${IP}:8080/api/health/notifications/latest`);
+            const notes = await res.json();
+            const latest = notes.find(n => !n.isRead);
+            const hasUnread = notes.some(n => !n.isRead);
+            document.getElementById('bell-dot').style.display = hasUnread ? 'block' : 'none';
+
+            let listHtml = '';
+            notes.forEach(n => {
+                listHtml += `<div class="noti-item" onclick="handleNotiClick('${n.id}','${n.patientId}')"><b>${n.type}:</b> ${n.message}</div>`;
+            });
+            document.getElementById('noti-list-content').innerHTML = listHtml || '<p style="padding:10px;">No alerts</p>';
+
+            // 🔥 FIX: Store the specific patient ID from the notification
+            if (latest && latest.id !== window.lastAlertId) {
+                window.lastAlertId = latest.id;
+                currentAlertPatientId = latest.patientId; // Capture the real ID
+                
+                const bar = document.getElementById('global-alert-bar');
+                bar.style.display = 'block';
+                document.getElementById('alert-title').innerText = latest.type === 'FALL' ? "🚨 FALL DETECTED" : "📹 CALL REQUEST";
+                document.getElementById('alert-msg').innerText = latest.message;
+                document.getElementById('siren').play().catch(() => {});
+                
+                // Auto-close bar after 10s
+                setTimeout(() => { closeAlertBar(); }, 10000);
+            }
+        } catch (e) {}
+    }
+
+    // 🔥 FIX: Redirect correctly to the specific patient
+    function handleGlobalAlertClick() { 
+        if(currentAlertPatientId) {
+            selectPatient(currentAlertPatientId, ""); 
+            closeAlertBar(); 
+        } else {
+            alert("No active patient to view.");
+        }
+    }
+
+    async function handleNotiClick(id, pid) {
+        await fetch(`http://${IP}:8080/api/health/notifications/read/${id}`, { method: 'PUT' });
+        selectPatient(pid, "");
+        toggleNotiDropdown();
+    }
+
+    function toggleNotiDropdown() {
+        const d = document.getElementById('noti-dropdown');
+        d.style.display = d.style.display === 'block' ? 'none' : 'block';
+    }
+
+    async function syncSystem() {
+        try {
+            const res = await fetch(`http://${IP}:8080/api/health/all-patients`);
+            const patients = await res.json();
+            let html = '', callingPatient = null;
+            patients.forEach(p => {
+                const isSelected = selectedPatientId === p.patientId ? 'selected' : '';
+                const isAlert = p.status === 'CALLING' || p.status === 'EMERGENCY' || p.status === 'DANGER';
+                if(p.status === 'CALLING') callingPatient = p;
+                html += `<div class="patient-item ${isSelected}" onclick="selectPatient('${p.patientId}', '${p.patientName}')">${p.patientName} (${p.patientId}) ${isAlert ? '<span class="alert-dot"></span>' : ''}</div>`;
+            });
+            document.getElementById('patient-container').innerHTML = html;
+            if(callingPatient) {
+                document.getElementById('call-notification').style.display = 'block';
+                document.getElementById('caller-name').innerText = callingPatient.patientName;
+            } else {
+                document.getElementById('call-notification').style.display = 'none';
+            }
+        } catch (e) {}
+    }
+
+    async function updateVitals() {
+        if (!selectedPatientId) return;
+        try {
+            const res = await fetch(`http://${IP}:8080/api/health/latest/${selectedPatientId}`);
+            const data = await res.json();
+            if (data) {
+                document.getElementById('display-name').innerText = data.patientName;
+                document.getElementById('display-id').innerText = data.patientId;
+                document.getElementById('live-hr').innerText = data.heartRate;
+                document.getElementById('live-spo2').innerText = data.spo2;
+                document.getElementById('live-temp').innerText = data.temperature;
+                document.getElementById('live-status').innerText = data.status;
+                document.getElementById('live-bp').innerText = data.bloodPressure || "120/80";
+                document.getElementById('live-steps').innerText = data.steps || "0";
+                document.getElementById('live-stress').innerText = data.stressLevel || "Normal";
+
+                const time = new Date().toLocaleTimeString();
+
+// Realistic-a graph odanum-na frequency 2 seconds-ku orumurai update aagura maari irukanum
+[hrChart, spo2Chart, tempChart].forEach((c, i) => {
+                c.data.labels.push(time);
+    c.data.datasets[0].data.push(i === 0 ? data.heartRate : data.spo2);
+    let val = (i === 0) ? data.heartRate : (i === 1 ? data.spo2 : data.temperature);
+                c.data.datasets[0].data.push(val);
+    
+    // Graph romba neelaama irukka 15-20 points mela pona pazhayatha remove pannuvom
+    if(c.data.labels.length > 20) { 
+        c.data.labels.shift(); 
+        c.data.datasets[0].data.shift(); 
+    }
+    c.update('none'); // 'none' potta animation illama smooth-a odum
+});
+
+                // 📍 SYNC LOCATION SPECIFIC TO PATIENT
+const coordText = document.getElementById('live-coords');
+            const mapLink = document.getElementById('maps-link');
+            
+            // Munaadi theriñja coordinates-ah ippo clear pannuvom
+            coordText.innerText = "Checking for emergency..."; 
+            mapLink.style.display = 'none';
+
+            // Fetch Location from Dedicated Table
+            const locRes = await fetch(`http://${IP}:8080/api/location/get/${selectedPatientId}`);
+            
+            // Check if response is successful and has data
+            if (locRes.ok) {
+                const locData = await locRes.json();
+                
+                // 🔥 CRITICAL CHECK: Does this location belong to our selected patient?
+                if (locData && locData.patientId === selectedPatientId && locData.latitude !== 0) {
+                    coordText.innerText = `Lat: ${locData.latitude}, Long: ${locData.longitude}`;
+                    mapLink.style.display = 'inline-block';
+                    mapLink.href = `https://www.google.com/maps?q=${locData.latitude},${locData.longitude}`;
+                } else {
+                    // Patient-ku location illai-na "No Active Emergency" nu maathiduvom
+                    coordText.innerText = "No Emergency Location";
+                    mapLink.style.display = 'none';
+                }
+            }
+
+              // updateVitals function kulla charts update logic-ah ippadi maathunga
+
+            }
+        } catch (e) {console.log("UI Sync Error");}
+    }
+
+    async function setAppointment() {
+        const data = { patientId: selectedPatientId, doctorName: document.getElementById('appt-doctor').value, appointmentDate: document.getElementById('appt-date').value, appointmentTime: document.getElementById('appt-time').value };
+        await fetch(`http://${IP}:8080/api/health/appointments/add`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+        alert("Appointment Scheduled!");
+    }
+
+    function closeAlertBar() { document.getElementById('global-alert-bar').style.display = 'none'; document.getElementById('siren').pause(); }
+    
+    function selectPatient(id, name) { 
+        selectedPatientId = id; 
+        document.getElementById('current-patient-title').innerText = name || id; 
+        // Clear old chart data for new patient
+        hrChart.data.labels = []; hrChart.data.datasets[0].data = [];
+        spo2Chart.data.labels = []; spo2Chart.data.datasets[0].data = [];
+        syncSystem(); 
+        updateVitals(); 
+    }
+
+    function attendCall() { document.getElementById('video-overlay').style.display = 'block'; startJitsi(selectedPatientId); }
+    function openVideoCall() { if(!selectedPatientId) return alert("Select Patient!"); attendCall(); }
+    function startJitsi(id) { if(jitsiAPI) jitsiAPI.dispose(); jitsiAPI = new JitsiMeetExternalAPI('meet.jit.si', { roomName: 'MaternalHealth_' + id.trim(), parentNode: document.querySelector('#jitsi-container'), width: '100%', height: '100%' }); }
+    function closeVideoCall() { document.getElementById('video-overlay').style.display = 'none'; if(jitsiAPI) jitsiAPI.dispose(); document.getElementById('siren').pause(); }
+
+    window.onload = () => { initCharts(); setInterval(syncSystem, 3000); setInterval(updateVitals, 2000); setInterval(fetchBackendNotifications, 3000); };
+</script>
+</body>
+</html>
